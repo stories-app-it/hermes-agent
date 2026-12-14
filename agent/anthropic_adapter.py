@@ -447,6 +447,12 @@ def _is_third_party_anthropic_endpoint(base_url: str | None) -> bool:
     return True  # Any other endpoint is a third-party proxy
 
 
+def inference_geo_from_env() -> str | None:
+    """Value of ANTHROPIC_INFERENCE_GEO, normalised; None when unset/empty."""
+    value = (os.environ.get("ANTHROPIC_INFERENCE_GEO") or "").strip().lower()
+    return value or None
+
+
 def _is_kimi_coding_endpoint(base_url: str | None) -> bool:
     """Return True for Kimi's /coding endpoint that requires claude-code UA."""
     normalized = _normalize_base_url_text(base_url)
@@ -2715,6 +2721,21 @@ def build_anthropic_kwargs(
     if _forbids_sampling_params(model):
         for _sampling_key in ("temperature", "top_p", "top_k"):
             kwargs.pop(_sampling_key, None)
+
+    # ── Inference geography (data residency) ─────────────────────────
+    # ANTHROPIC_INFERENCE_GEO="us" pins model inference to US-only
+    # infrastructure on every request ("global" is Anthropic's default).
+    # Sent through extra_body because the pinned SDK predates the named
+    # argument; the SDK merges extra_body into the top level of the JSON
+    # body, which is where the API expects `inference_geo`.  Only for the
+    # native Anthropic API: Bedrock/Vertex/Foundry pick the region from
+    # the endpoint and reject the field.  Deliberately NOT filtered by
+    # model: models older than Claude 4.6 answer 400, and failing loudly
+    # is the point of a residency constraint — silently dropping the
+    # field would run that request wherever Anthropic routes it.
+    _inference_geo = inference_geo_from_env()
+    if _inference_geo and not _is_third_party_anthropic_endpoint(base_url):
+        kwargs.setdefault("extra_body", {})["inference_geo"] = _inference_geo
 
     # ── Fast mode (Opus 4.6 only) ────────────────────────────────────
     # Adds extra_body.speed="fast" + the fast-mode beta header for ~2.5x

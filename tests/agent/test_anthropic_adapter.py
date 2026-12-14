@@ -2657,3 +2657,43 @@ class TestConvertToolsToAnthropicDedup:
 
     def test_none_tools_returns_empty(self):
         assert convert_tools_to_anthropic(None) == []
+
+
+class TestInferenceGeo:
+    """ANTHROPIC_INFERENCE_GEO pins where Anthropic runs inference."""
+
+    @staticmethod
+    def _kwargs(base_url=None, model="claude-haiku-5-5"):
+        return build_anthropic_kwargs(
+            model=model,
+            messages=[{"role": "user", "content": "Hi"}],
+            tools=None,
+            max_tokens=256,
+            reasoning_config=None,
+            base_url=base_url,
+        )
+
+    def test_unset_sends_nothing(self, monkeypatch):
+        monkeypatch.delenv("ANTHROPIC_INFERENCE_GEO", raising=False)
+        kwargs = self._kwargs()
+        assert "inference_geo" not in kwargs.get("extra_body", {})
+
+    def test_us_on_native_api(self, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_INFERENCE_GEO", " US ")
+        kwargs = self._kwargs(base_url="https://api.anthropic.com/v1")
+        assert kwargs["extra_body"]["inference_geo"] == "us"
+
+    def test_us_without_base_url(self, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_INFERENCE_GEO", "us")
+        assert self._kwargs()["extra_body"]["inference_geo"] == "us"
+
+    def test_not_sent_to_third_party_endpoint(self, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_INFERENCE_GEO", "us")
+        kwargs = self._kwargs(base_url="https://example.services.ai.azure.com/anthropic")
+        assert "inference_geo" not in kwargs.get("extra_body", {})
+
+    def test_not_filtered_by_model(self, monkeypatch):
+        """An old model must get a 400, not a silent global routing."""
+        monkeypatch.setenv("ANTHROPIC_INFERENCE_GEO", "us")
+        kwargs = self._kwargs(model="claude-haiku-4-5")
+        assert kwargs["extra_body"]["inference_geo"] == "us"
